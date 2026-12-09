@@ -6,7 +6,13 @@ plugins {
 // 签名：CI 里通过环境变量注入 keystore（见 android-shell/README.md）；
 // 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
-def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+def rawSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
+// 部署预览域名（<hash>--fly-float-phone.netlify.app）会随提交失效，
+// 统一固定到正式域名；自定义域名/站点仍按传入值使用。
+if (rawSiteUrl.isEmpty() || rawSiteUrl.contains("--fly-float-phone.netlify.app")) {
+    rawSiteUrl = "https://fly-float-phone.netlify.app"
+}
+def siteUrl = rawSiteUrl.replaceAll('/+$', '')
 
 android {
     namespace 'app.floatphone.shell'
@@ -42,8 +48,9 @@ android {
         // 1.0.28：release 关闭 WebView 调试，并禁用 Android 自动备份，使用应用内显式导出。
         // 1.0.29：AndroidShell / PhoneWidget 使用顶层 nonce 桥，第三方 iframe 无法调用原生能力。
         // 1.0.30：推送配置校验，站点返回非 URL 时不再崩溃。
-        versionCode 29
-        versionName "1.0.30"
+        // 1.0.31：站点联机配置内置兜底，固定指向正式域名。
+        versionCode 30
+        versionName "1.0.31"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
