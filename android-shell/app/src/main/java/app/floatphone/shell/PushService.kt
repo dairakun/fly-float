@@ -21,6 +21,7 @@ import androidx.core.app.NotificationManagerCompat
 // 收的是 androidx.core.app.RemoteInput，与框架的 android.app.RemoteInput
 // 是两个类型（同名不同源），混用会直接编译失败。
 import androidx.core.app.RemoteInput
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -131,7 +132,12 @@ class PushService : Service() {
                 sleepSec(60); continue
             }
             updateKeepAlive("已连接，等待角色消息")
-            val closedNormally = runSocket(config)
+            // 后台线程里任何未捕获异常都会直接杀掉进程（表现为闪退/恢复模式）。
+            // 连接失败只应触发重连，不能拖垮整个 App。
+            val closedNormally = runCatching { runSocket(config) }.getOrElse {
+                android.util.Log.w("FloatPush", "push socket loop failed", it)
+                false
+            }
             if (stopped) break
             updateKeepAlive("连接断开，重连中…")
             sleepSec(if (closedNormally) 3 else backoffSec)
@@ -168,9 +174,11 @@ class PushService : Service() {
         if (userId.isEmpty()) return@runCatching null
         val online = getJson("/api/online/config") ?: return@runCatching cachedConfig()
         if (!online.optBoolean("configured")) return@runCatching null
-        val url = online.optString("supabaseUrl")
-        val key = online.optString("anonKey")
-        if (url.isEmpty() || key.isEmpty()) return@runCatching null
+        val url = online.optString("supabaseUrl").trim()
+        val key = online.optString("anonKey").trim()
+        // 站点环境变量配错时可能返回 "true" 之类的非 URL 值。这里必须校验，
+        // 否则会拼出 true/realtime/... 并在 OkHttp 里抛异常。
+        if (url.toHttpUrlOrNull() == null || key.isEmpty()) return@runCatching null
         val config = PushConfig(url.trimEnd('/'), key, userId)
         cacheConfig(config)
         registerShellSubscription(cookie, userId)
@@ -183,7 +191,7 @@ class PushService : Service() {
         val url = prefs.getString(KEY_URL, "").orEmpty()
         val key = prefs.getString(KEY_ANON, "").orEmpty()
         val userId = prefs.getString(KEY_USER, "").orEmpty()
-        if (url.isEmpty() || key.isEmpty() || userId.isEmpty()) null
+        if (url.toHttpUrlOrNull() == null || key.isEmpty() || userId.isEmpty()) null
         else PushConfig(url, key, userId)
     }.getOrNull()
 
@@ -226,8 +234,15 @@ class PushService : Service() {
 
     /** 跑一条 WebSocket 直到断开；返回是否属于正常关闭。 */
     private fun runSocket(config: PushConfig): Boolean {
-        val wsUrl = config.supabaseUrl.replaceFirst("http", "ws") +
-            "/realtime/v1/websocket?apikey=${config.anonKey}&vsn=1.0.0"
+        // 再兜一层：配置必须能解析成 http(s) URL，否则直接跳过本轮而不是抛异常。
+        val base = config.supabaseUrl.toHttpUrlOrNull() ?: return false
+        val wsUrl = base.newBuilder()
+            .scheme(if (base.isHttps) "wss" else "ws")
+            .addPathSegments("realtime/v1/websocket")
+            .addQueryParameter("apikey", config.anonKey)
+            .addQueryParameter("vsn", "1.0.0")
+            .build()
+            .toString()
         val topic = "realtime:shellpush:${config.userId}"
         val lock = Object()
         var normal = false
