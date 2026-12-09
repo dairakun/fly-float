@@ -46,9 +46,20 @@ jobs:
 
       - name: Decode keystore (optional)
         if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
+        shell: bash
         run: |
-          echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
-          echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
+          set -euo pipefail
+          # 去掉复制时可能混入的换行/空格，并让 base64 解码失败直接中断步骤，
+          # 避免只解出半截 keystore 后到打包阶段才报晦涩的 DER 错误。
+          if ! printf '%s' "$SHELL_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > /tmp/shell.jks; then
+            echo "::error::SHELL_KEYSTORE_BASE64 is not valid Base64. Please re-upload the .jks Base64 text."
+            exit 1
+          fi
+          if [[ ! -s /tmp/shell.jks ]]; then
+            echo "::error::SHELL_KEYSTORE_BASE64 decoded to an empty file."
+            exit 1
+          fi
+          echo "SHELL_KEYSTORE_FILE=/tmp/shell.jks" >> "$GITHUB_ENV"
 
       - name: Validate optional release signing secrets
         shell: bash
@@ -60,6 +71,19 @@ jobs:
                 exit 1
               fi
             done
+            # 真正读一遍 keystore，确认文件完整、密码与别名匹配（keytool 不会输出密码）。
+            # 这里失败通常意味着 Secret 里的 Base64 被截断或复制不完整。
+            if ! keytool -list -keystore "$SHELL_KEYSTORE_FILE" -storetype JKS \
+                 -storepass "$SHELL_KEYSTORE_PASSWORD" -alias "$SHELL_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Cannot read the decoded keystore. SHELL_KEYSTORE_BASE64 is probably truncated/corrupted, or SHELL_KEYSTORE_PASSWORD / SHELL_KEY_ALIAS is wrong."
+              exit 1
+            fi
+            if ! keytool -certreq -keystore "$SHELL_KEYSTORE_FILE" -storetype JKS \
+                 -storepass "$SHELL_KEYSTORE_PASSWORD" -keypass "$SHELL_KEY_PASSWORD" -alias "$SHELL_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::SHELL_KEY_PASSWORD does not match the key alias."
+              exit 1
+            fi
+            echo "Release keystore validated successfully."
           else
             echo "No release keystore configured. Only the installable debug APK will be published; unsigned release APKs are intentionally skipped."
           fi

@@ -52,6 +52,10 @@ android {
         signingConfigs {
             release {
                 storeFile file(ksFile)
+                // 显式声明 JKS：JDK 17 的 KeyStore 默认类型是 PKCS12，
+                // 本项目生成的是 JKS。不写死类型时，文件一旦被截断/损坏，
+                // 报错会是晦涩的 DER 解析错误（lengthTag=...）。
+                storeType "JKS"
                 storePassword System.getenv("SHELL_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("SHELL_KEY_ALIAS")
                 keyPassword System.getenv("SHELL_KEY_PASSWORD")
