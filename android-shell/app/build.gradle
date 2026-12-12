@@ -7,10 +7,11 @@ plugins {
 // 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
 def rawSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
-// 部署预览域名（<hash>--fly-float-phone.netlify.app）会随提交失效，
-// 统一固定到正式域名；自定义域名/站点仍按传入值使用。
-if (rawSiteUrl.isEmpty() || rawSiteUrl.contains("--fly-float-phone.netlify.app")) {
-    rawSiteUrl = "https://fly-float-phone.netlify.app"
+// Netlify 免费版会在正式域名强制注入「Powered by Netlify」徽标，
+// main 分支预览地址不注入且随 main 自动更新；部署预览域名（<hash>--…）
+// 会随提交失效，因此统一固定到 main 分支地址。自定义域名/站点仍按传入值使用。
+if (rawSiteUrl.isEmpty() || rawSiteUrl.contains("fly-float-phone.netlify.app")) {
+    rawSiteUrl = "https://main--fly-float-phone.netlify.app"
 }
 def siteUrl = rawSiteUrl.replaceAll('/+$', '')
 
@@ -50,8 +51,9 @@ android {
         // 1.0.30：推送配置校验，站点返回非 URL 时不再崩溃。
         // 1.0.31：站点联机配置内置兜底，固定指向正式域名。
         // 1.0.32：从零重新部署生产站点，重新生成正式签名 Release 包。
-        versionCode 31
-        versionName "1.0.32"
+        // 1.0.33：改用 main 分支预览地址，避开免费版正式域名强制 Netlify 徽标。
+        versionCode 32
+        versionName "1.0.33"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
