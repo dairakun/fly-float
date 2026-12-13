@@ -7,8 +7,13 @@ export type SupabaseRestResult<T> =
   | { ok: true; data: T; status: number }
   | { ok: false; error: string; status: number };
 
+// 兜底：站点未配置服务端 URL 时回退到本部署的 Supabase 项目，
+// 与 app/api/online/config 的兜底保持一致。service_role key 仍是必填
+// （敏感密钥不可硬编码进公开仓库），缺 key 时继续返回 null → 503。
+const FALLBACK_SUPABASE_URL = "https://ptuarjzucpwvgfzzisva.supabase.co";
+
 export function getSupabaseServerConfig(): SupabaseConfig | null {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || FALLBACK_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) return null;
   return { url: url.replace(/\/$/, ""), key };
