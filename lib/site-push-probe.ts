@@ -4,11 +4,13 @@
 // 部署时没配 SUPABASE_SERVICE_ROLE_KEY，该接口一律返回 503；但客户端因为
 // isShellEnvironment() 恒为 true，仍照样发请求，导致 [PushBailout] 503 警告刷屏。
 //
-// 这里用只读的 /api/push/selfcheck?probe=0 探测「站点是否具备离线推送能力」：
-// 站点未配置时该接口返回 { ok:false, steps:[{ key:"site", status:"fail" }] }，
-// 与 503 的根因（getSupabaseServerConfig() 为 null）一一对应。结果带时间戳缓存
-// 到 localStorage，bailoutEnabled 在壳环境下只在缓存为可用时才放行，从源头不发起
-// 注定失败的请求。探测本身不发通知、不需要密钥、失败也不报警。
+// 探测直接打真正要用的接口 GET /api/push/jobs（只读、无副作用）：只有站点
+// Supabase 可用、push_jobs 表存在、账号身份正常时才会回 200 + ok:true。
+// 比起看自检里的「环境变量已配置」，这样能识破两种半配置站点：
+//   · 完全没配 → 503；
+//   · 填了别人的/结构不全的项目 → 500（payload_key bootstrap failed 等）。
+// 结果带时间戳缓存到 localStorage，bailoutEnabled 在壳环境下只在缓存为可用时
+// 才放行，从源头不发起注定失败的请求。探测不发通知、不需要密钥、失败不报警。
 
 import { resetCloudBreaker } from "./cloud-circuit-breaker";
 
@@ -88,22 +90,15 @@ export async function probeSitePushAvailability(force = false): Promise<boolean>
     probing = (async () => {
         const previous = readCache()?.available;
         try {
-            const res = await fetch("/api/push/selfcheck?probe=0", {
+            const res = await fetch("/api/push/jobs", {
+                method: "GET",
                 credentials: "include",
                 cache: "no-store",
             });
-            const data = await res.json().catch(() => null) as
-                | { ok?: unknown; steps?: Array<{ key?: string; status?: string }> }
-                | null;
-            // 精确对应 503 根因：站点 Supabase 配置段通过才算具备能力。
-            // 不用整体 ok——账号/订阅未就绪也会让 ok 为 false，但那是用户态问题，
-            // 站点接口本身不会 503，arm* 里的订阅门控会另行处理。
-            const siteStep = Array.isArray(data?.steps)
-                ? data.steps.find(step => step?.key === "site")
-                : undefined;
-            const available = siteStep
-                ? siteStep.status === "ok"
-                : data?.ok === true;
+            const data = await res.json().catch(() => null) as { ok?: unknown } | null;
+            // 与 arm* 的实际调用同一条链路：能列出任务才说明接口真的可用。
+            // 401（未登录）/500（库或表不可用）/503（没配 Supabase）一律按不可用。
+            const available = res.ok && data?.ok === true;
             writeCache({ available, probedAt: Date.now(), failed: false });
             if (!previous && available) resetCloudBreaker("push");
         } catch {
