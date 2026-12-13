@@ -4,11 +4,12 @@
 // 部署时没配 SUPABASE_SERVICE_ROLE_KEY，该接口一律返回 503；但客户端因为
 // isShellEnvironment() 恒为 true，仍照样发请求，导致 [PushBailout] 503 警告刷屏。
 //
-// 探测直接打真正要用的接口 GET /api/push/jobs（只读、无副作用）：只有站点
-// Supabase 可用、push_jobs 表存在、账号身份正常时才会回 200 + ok:true。
-// 比起看自检里的「环境变量已配置」，这样能识破两种半配置站点：
+// 探测打 GET /api/push/jobs?check=1（只读、无副作用）：服务端只验证「能否取到
+// 任务加密密钥」——这正是 POST 失败的常见断点。只有站点 Supabase 可用、库结构
+// 完整、账号身份正常时才回 200 + ok:true。这样能识破三种不可用站点：
 //   · 完全没配 → 503；
-//   · 填了别人的/结构不全的项目 → 500（payload_key bootstrap failed 等）。
+//   · 指向别人/结构不全的项目 → 500（缺 payload_key 列等）；
+//   · 未登录 → 401。
 // 结果带时间戳缓存到 localStorage，bailoutEnabled 在壳环境下只在缓存为可用时
 // 才放行，从源头不发起注定失败的请求。探测不发通知、不需要密钥、失败不报警。
 
@@ -90,7 +91,7 @@ export async function probeSitePushAvailability(force = false): Promise<boolean>
     probing = (async () => {
         const previous = readCache()?.available;
         try {
-            const res = await fetch("/api/push/jobs", {
+            const res = await fetch("/api/push/jobs?check=1", {
                 method: "GET",
                 credentials: "include",
                 cache: "no-store",

@@ -91,6 +91,22 @@ export async function GET(request: Request) {
     if (!account) {
       return NextResponse.json({ ok: false, error: "未登录。" }, { status: 401 });
     }
+    // 能力自检（?check=1）：客户端在壳里挂兜底前先探这一下。
+    // 只验证「能否取到任务加密密钥」——这正是 POST 失败的常见断点（项目结构旧、
+    // 缺 payload_key 列，或半配置的站点）。最坏情况只是把缺失的密钥补齐一次，
+    // 不建任务、不发通知。取不到就按不可用报错，客户端据此整体跳过兜底，
+    // 避免每轮生成都刷一条 500/503 警告。
+    if (new URL(request.url).searchParams.get("check") === "1") {
+      try {
+        await getOrCreatePushPayloadKey();
+        return NextResponse.json({ ok: true, ready: true });
+      } catch (err) {
+        return NextResponse.json(
+          { ok: false, ready: false, error: formatSupabaseRestError(err instanceof Error ? err.message : String(err)) },
+          { status: 500 },
+        );
+      }
+    }
     const result = await supabaseRestFetch<Array<{ trigger_key: string; kind: string; execute_at: string; status: string }>>(
       `push_jobs?user_id=eq.${encodeSupabaseFilter(account.id)}&status=in.(pending,running)`
       + "&select=trigger_key,kind,execute_at,status&order=execute_at.asc&limit=200",
