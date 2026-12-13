@@ -12,6 +12,7 @@ import { buildProviderRequest, toLlmRequestMessages, type LlmRequestPayload } fr
 import { loadChatMessages, loadChatSessions, loadFollowUpSchedule, resolveSessionCharacterId as resolveChatSessionCharacterId, type ChatMessage, type ChatSession } from "./chat-storage";
 import { hasAccountPushSubscription, isShellEnvironment, isWithinPushQuietHours, loadPushQuietHours, peekAccountPushSubscribed } from "./push-client";
 import { isPersonalPushCloudActive, pushJobsFetch } from "./personal-push-cloud";
+import { isSitePushAvailableCached } from "./site-push-probe";
 import {
     buildOfflineShortcutContinuation,
     maybeAppendShortcutCapability,
@@ -127,13 +128,21 @@ export type BailoutArmResult =
     | { ok: false; reason: string };
 
 function bailoutEnabled(): boolean {
+    if (typeof window === "undefined") return false;
     // 离线任务只写用户自己的云；单机自部署与账号站点使用同一链路。
     //
-    // 壳环境额外放行：壳的订阅是以站点账号 id 注册的，任务必须走站点接口
-    // （见 pushJobsFetch 的说明）才能真正投递到壳；若这里仍以「个人云是否
-    // 激活」为准，壳在只配了个人云、没走一遍部署引导的情况下会整体跳过兜底。
-    return typeof window !== "undefined"
-        && (isPersonalPushCloudActive() || isShellEnvironment());
+    // 壳与浏览器走的后端不同，门控也分开：
+    //   · 浏览器/PWA：必须激活了个人云（pushJobsFetch 会直连用户自己的网关）；
+    //   · 壳：订阅以站点账号 id 注册，任务一律走站点 /api/push/jobs（见
+    //     pushJobsFetch 的说明，个人云在壳里有身份错配，不能用），所以能否
+    //     兜底取决于**站点**是否真的具备离线推送能力。
+    //
+    // 站点能力用 site-push-probe 的只读自检探测并缓存：站点没配
+    // SUPABASE_SERVICE_ROLE_KEY 时 /api/push/jobs 一律 503，若壳仍无条件放行
+    // 就会刷出大量 503 警告。探测未通过（含零云配置的站点）直接短路，不发起
+    // 注定失败的请求——不配云也能安静地在线聊天。
+    if (isShellEnvironment()) return isSitePushAvailableCached();
+    return isPersonalPushCloudActive();
 }
 
 /** Session.contactId is a contact-record ID in newer data; life scenes use character IDs. */

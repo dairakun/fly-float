@@ -2151,6 +2151,12 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       void import("@/lib/push-bridge-sync").then(m => m.installBridgeServerSync()).catch(() => undefined);
       // 定时唤醒/经期关怀兜底：切后台时刷新快照预约
       void import("@/lib/push-bailout-client").then(m => m.installScheduledBailoutRefresher()).catch(() => undefined);
+      // 预热站点离线推送能力探测：壳在 arm 任何兜底前先拿到缓存结果，避免冷启动
+      // 首条消息的空窗里误发 503。只在壳环境探测（浏览器走个人云，不需要站点探测）。
+      void import("@/lib/site-push-probe").then(async m => {
+        const { isShellEnvironment } = await import("@/lib/shell-detect");
+        if (isShellEnvironment()) void m.probeSitePushAvailability(true);
+      }).catch(() => undefined);
     })();
 
     return () => {
