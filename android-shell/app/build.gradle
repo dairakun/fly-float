@@ -52,8 +52,9 @@ android {
         // 1.0.31：站点联机配置内置兜底，固定指向正式域名。
         // 1.0.32：从零重新部署生产站点，重新生成正式签名 Release 包。
         // 1.0.33：改用 main 分支预览地址，避开免费版正式域名强制 Netlify 徽标。
-        versionCode 32
-        versionName "1.0.33"
+        // 1.0.34：跳过云端配置；客户端先探测站点能力，未配置时整体跳过离线兜底预约。
+        versionCode 33
+        versionName "1.0.34"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
